@@ -1,0 +1,7 @@
+bridge.log
+bridge.log.*
+agy-home/
+start-hidden.vbs
+*.bak*
+.DS_Store
+Thumbs.db
