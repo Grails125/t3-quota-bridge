@@ -1,0 +1,14 @@
+{
+  "accounts": [
+    {
+      "providerInstanceId": "codex",
+      "label": "PRO1",
+      "authFile": "~/.codex/auth.json"
+    },
+    {
+      "providerInstanceId": "codex_pro2",
+      "label": "PRO2",
+      "authFile": "~/.codex-pro2/auth.json"
+    }
+  ]
+}

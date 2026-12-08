@@ -19,17 +19,20 @@ if [ -z "$NODE_BIN" ]; then
 fi
 echo "[1/5] Node.js: $NODE_BIN"
 
-# 2. Install server.js into ~/.t3/quota-bridge (local copy or download from GitHub)
+# 2. Install the Codex bridge modules
 mkdir -p "$INSTALL_DIR"
-if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/server.js" ]; then
-  if [ "$SCRIPT_DIR/server.js" != "$INSTALL_DIR/server.js" ]; then
-    cp "$SCRIPT_DIR/server.js" "$INSTALL_DIR/server.js"
+for FILE in codex-quota.js server.js; do
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$FILE" ]; then
+    if [ "$SCRIPT_DIR/$FILE" != "$INSTALL_DIR/$FILE" ]; then
+      cp "$SCRIPT_DIR/$FILE" "$INSTALL_DIR/$FILE"
+    fi
+  else
+    echo "Downloading $FILE from $REPO_RAW_BASE/$FILE ..."
+    curl -fsSL "$REPO_RAW_BASE/$FILE" -o "$INSTALL_DIR/$FILE"
   fi
-else
-  echo "Downloading server.js from $REPO_RAW_BASE/server.js ..."
-  curl -fsSL "$REPO_RAW_BASE/server.js" -o "$INSTALL_DIR/server.js"
-fi
-echo "[2/5] Installed server.js to $INSTALL_DIR"
+  "$NODE_BIN" --check "$INSTALL_DIR/$FILE"
+done
+echo "[2/5] Installed Codex bridge to $INSTALL_DIR"
 
 # 3. Configure background auto-start (macOS launchd or Linux systemd --user)
 OS_NAME="$(uname -s)"
@@ -73,7 +76,7 @@ elif command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 
   mkdir -p "$UNIT_DIR"
   cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=Local HTTP quota bridge for Antigravity and Codex in T3 Code
+Description=Local Codex quota bridge for T3 Code
 After=network-online.target
 
 [Service]
@@ -88,11 +91,12 @@ Environment=QUOTA_BRIDGE_PORT=$PORT
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable --now t3-quota-bridge.service
+  systemctl --user enable t3-quota-bridge.service
+  systemctl --user restart t3-quota-bridge.service
   echo "[3/5] Installed and started systemd user service: t3-quota-bridge.service"
 else
   pkill -f "$INSTALL_DIR/server.js" 2>/dev/null || true
-  nohup "$NODE_BIN" "$INSTALL_DIR/server.js" >/dev/null 2>&1 &
+  QUOTA_BRIDGE_PORT="$PORT" nohup "$NODE_BIN" "$INSTALL_DIR/server.js" >/dev/null 2>&1 &
   echo "[3/5] Started in background with nohup (no systemd user session detected)"
 fi
 
@@ -100,30 +104,27 @@ fi
 if [ -f "$SETTINGS_PATH" ]; then
   BACKUP_PATH="${SETTINGS_PATH}.bak-quota-$(date +%Y%m%d-%H%M%S)"
   cp "$SETTINGS_PATH" "$BACKUP_PATH"
-  "$NODE_BIN" -e "
-const fs = require('fs');
-const p = process.argv[1];
-const port = process.argv[2];
-const data = JSON.parse(fs.readFileSync(p, 'utf8'));
-data.usageLimitSources = data.usageLimitSources || {};
-data.usageLimitSources['local-antigravity-codex'] = {
-  kind: 'http',
-  label: 'Antigravity & Codex',
-  url: 'http://127.0.0.1:' + port + '/quota',
-  managementKey: '',
-  enabled: true
-};
-fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n', 'utf8');
-" "$SETTINGS_PATH" "$PORT"
+  "$NODE_BIN" "$INSTALL_DIR/server.js" --install-settings "$SETTINGS_PATH" "$PORT"
   echo "[4/5] Updated T3 Code settings (backup: $BACKUP_PATH)"
 else
   echo "[4/5] Warning: $SETTINGS_PATH not found. Add HTTP quota source manually in T3 Code: http://127.0.0.1:$PORT/quota"
 fi
 
-# 5. Verify live endpoint
-echo "[5/5] Waiting for initial quota fetch..."
-sleep 3
-curl -sS --max-time 30 --noproxy "*" "http://127.0.0.1:$PORT/quota" || true
+# 5. Verify startup separately from account credential availability
+echo "[5/5] Waiting for Codex quota bridge startup..."
+READY=0
+for ATTEMPT in $(seq 1 20); do
+  if curl -fsS --max-time 2 --noproxy "*" "http://127.0.0.1:$PORT/health" > /dev/null; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+if [ "$READY" != 1 ]; then
+  echo "Error: quota bridge did not start. Check $INSTALL_DIR/bridge.log" >&2
+  exit 1
+fi
+curl -fsS --max-time 90 --noproxy "*" "http://127.0.0.1:$PORT/quota"
 echo ""
-curl -sS --max-time 5 --noproxy "*" "http://127.0.0.1:$PORT/health" || true
+curl -fsS --max-time 5 --noproxy "*" "http://127.0.0.1:$PORT/health"
 echo ""
