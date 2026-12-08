@@ -1,6 +1,7 @@
 bridge.log
 bridge.log.*
 agy-home/
+codex-accounts.json
 start-hidden.vbs
 *.bak*
 .DS_Store
